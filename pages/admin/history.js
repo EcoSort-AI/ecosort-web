@@ -6,7 +6,7 @@ import trashEvent from "models/trashEvent.js";
 import { useRouter } from "next/router";
 import useSWR from "swr";
 import React, { useState, useEffect } from "react";
-import { translateMaterial } from "@/lib/dictionary";
+import { translateMaterial, translateDiscardReason } from "@/lib/dictionary";
 
 import { AppSidebar } from "@/components/ui/app-sidebar";
 import {
@@ -31,6 +31,7 @@ import {
   Clock,
   CheckCircle2,
   Users,
+  Ban,
 } from "lucide-react";
 
 const fetcher = (url) => fetch(url).then((res) => res.json());
@@ -88,12 +89,25 @@ export default function HistoryPage({
     });
   };
 
-  const renderStatusBadge = (reviewStatus) => {
+  const renderStatusBadge = (reviewStatus, discardReason) => {
     if (reviewStatus === "pending") {
       return (
         <span className="bg-yellow-500/10 text-yellow-500 border border-yellow-500/20 font-medium px-2.5 py-1 rounded-md text-xs flex items-center gap-1.5 w-fit">
           <Clock size={12} />
           Revisão
+        </span>
+      );
+    }
+
+    if (reviewStatus === "invalid") {
+      return (
+        <span
+          title={translateDiscardReason(discardReason)}
+          className="bg-red-500/10 text-red-400 border border-red-500/20 font-medium px-2.5 py-1 rounded-md text-xs flex items-center gap-1.5 w-fit"
+        >
+          <Ban size={12} />
+          Descartada
+          {discardReason ? ` (${translateDiscardReason(discardReason)})` : ""}
         </span>
       );
     }
@@ -168,8 +182,10 @@ export default function HistoryPage({
                   className="w-full bg-[#242424] border border-[#374151] rounded-md px-3 py-2 text-sm focus:border-[#16a34a] focus:outline-none"
                 >
                   <option value="all">Todos os Status</option>
-                  <option value="approved">Apenas Validados</option>
+                  <option value="approved">Aprovados</option>
+                  <option value="corrected">Corrigidos</option>
                   <option value="pending">Aguardando Revisão</option>
+                  <option value="invalid">Descartadas</option>
                 </select>
               </div>
 
@@ -333,7 +349,10 @@ export default function HistoryPage({
                           </span>
                         </td>
                         <td className="px-6 py-4">
-                          {renderStatusBadge(event.review_status)}
+                          {renderStatusBadge(
+                            event.review_status,
+                            event.discard_reason,
+                          )}
                         </td>
                         <td className="px-6 py-4 text-gray-300 text-xs font-medium">
                           {event.reviewed_by_username ? (

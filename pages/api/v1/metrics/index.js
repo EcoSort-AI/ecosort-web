@@ -10,6 +10,7 @@ export default async function handler(request, response) {
       text: `
         SELECT item_class, CAST(COUNT(*) AS INTEGER) as count
         FROM trash_detections
+        WHERE review_status != 'invalid'
         GROUP BY item_class
         ORDER BY count DESC;
       `,

@@ -12,8 +12,14 @@ const VALID_WASTE_CLASSES = [
   "trash",
 ];
 
+const VALID_DISCARD_REASONS = ["empty_plate", "non_waste", "other"];
+
 function isValidClass(className) {
   return VALID_WASTE_CLASSES.includes(className);
+}
+
+function isValidDiscardReason(reason) {
+  return VALID_DISCARD_REASONS.includes(reason);
 }
 
 async function create(eventData) {
@@ -61,12 +67,26 @@ async function create(eventData) {
   }
 }
 
-async function review(eventId, validatedClass, reviewerId) {
+async function review(
+  eventId,
+  validatedClass,
+  reviewerId,
+  discardReason = null,
+) {
   if (!isValidClass(validatedClass) && validatedClass !== "invalid_image") {
     const error = new Error(`Classe validada inválida: ${validatedClass}`);
     error.name = "ValidationError";
     throw error;
   }
+
+  const isInvalid = validatedClass === "invalid_image";
+  if (discardReason && !isValidDiscardReason(discardReason)) {
+    const error = new Error(`Motivo de descarte inválido: ${discardReason}`);
+    error.name = "ValidationError";
+    throw error;
+  }
+
+  const normalizedDiscardReason = isInvalid ? discardReason || "other" : null;
 
   const query = {
     text: `
@@ -85,13 +105,14 @@ async function review(eventId, validatedClass, reviewerId) {
           WHEN $1 = 'invalid_image' THEN item_class
           ELSE $1
         END,
+        discard_reason = $4,
         reviewed_by = $2,
         reviewed_at = NOW(),
         updated_at = NOW()
       WHERE id = $3 AND review_status = 'pending'
       RETURNING *;
     `,
-    values: [validatedClass, reviewerId, eventId],
+    values: [validatedClass, reviewerId, eventId, normalizedDiscardReason],
   };
 
   const result = await database.query(query);
@@ -280,6 +301,7 @@ const trashEvent = {
   getUniqueClasses,
   getUniqueReviewers,
   VALID_WASTE_CLASSES,
+  VALID_DISCARD_REASONS,
 };
 
 export default trashEvent;

@@ -66,26 +66,40 @@ async function patchHandler(request, response) {
     });
   }
 
-  const patchSchema = z.object({
-    correctClass: z.enum(
-      [
-        "plastic",
-        "metal",
-        "white-glass",
-        "brown-glass",
-        "green-glass",
-        "paper",
-        "cardboard",
-        "biological",
-        "trash",
-        "invalid_image",
-      ],
+  const patchSchema = z
+    .object({
+      correctClass: z.enum(
+        [
+          "plastic",
+          "metal",
+          "white-glass",
+          "brown-glass",
+          "green-glass",
+          "paper",
+          "cardboard",
+          "biological",
+          "trash",
+          "invalid_image",
+        ],
+        {
+          required_error: "A classe corrigida é obrigatória.",
+          invalid_type_error: "Classe de resíduo inválida.",
+        },
+      ),
+      discardReason: z
+        .enum(["empty_plate", "non_waste", "other"], {
+          invalid_type_error: "Motivo de descarte inválido.",
+        })
+        .optional(),
+    })
+    .refine(
+      (data) => data.correctClass === "invalid_image" || !data.discardReason,
       {
-        required_error: "A classe corrigida é obrigatória.",
-        invalid_type_error: "Classe de resíduo inválida.",
+        message:
+          "O motivo de descarte só pode ser enviado ao descartar uma imagem.",
+        path: ["discardReason"],
       },
-    ),
-  });
+    );
 
   let validatedBody;
   try {
@@ -97,7 +111,10 @@ async function patchHandler(request, response) {
       cause: error,
     });
   }
-  const { correctClass } = validatedBody;
+
+  const { correctClass, discardReason } = validatedBody;
+  const isInvalid = correctClass === "invalid_image";
+  const normalizedDiscardReason = isInvalid ? discardReason || "other" : null;
 
   const result = await database.query({
     text: "SELECT image_path, review_status FROM trash_detections WHERE id = $1;",
@@ -125,10 +142,9 @@ async function patchHandler(request, response) {
     });
   }
 
-  const newPath =
-    correctClass === "invalid_image"
-      ? `rejected/invalid-image/${id}.jpg`
-      : `dataset/${correctClass}/${id}.jpg`;
+  const newPath = isInvalid
+    ? `rejected/${normalizedDiscardReason}/${id}.jpg`
+    : `dataset/${correctClass}/${id}.jpg`;
 
   try {
     await s3Client.send(
@@ -170,6 +186,7 @@ async function patchHandler(request, response) {
           WHEN $1 = 'invalid_image' THEN item_class
           ELSE $1
         END,
+        discard_reason = $5,
         image_path = $2, 
         reviewed_by = $3,
         updated_at = NOW(),
@@ -178,7 +195,7 @@ async function patchHandler(request, response) {
       WHERE id = $4 AND review_status = 'pending' 
       RETURNING *;
     `,
-    values: [correctClass, newPath, userId, id],
+    values: [correctClass, newPath, userId, id, normalizedDiscardReason],
   });
 
   if (updateResult.rowCount === 0) {
@@ -221,7 +238,9 @@ async function patchHandler(request, response) {
   }
 
   return response.status(200).json({
-    message: "Imagem validada com sucesso!",
+    message: isInvalid
+      ? "Imagem descartada com sucesso!"
+      : "Imagem validada com sucesso!",
     newPath,
   });
 }

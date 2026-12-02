@@ -87,4 +87,49 @@ describe("PATCH /api/v1/trash-events/[id]", () => {
     const responseBody = await response.json();
     expect(responseBody.name).toBe("ConcurrencyError");
   });
+
+  test("Discarding an invalid image saves review_status as invalid, dataset_status as excluded, and records discard_reason", async () => {
+    const user = await orchestrator.createUser({
+      username: "auditor_descarte",
+    });
+    await orchestrator.addFeaturesToUser(user, ["review:trash_detection"]);
+    const session = await orchestrator.createSession(user.id);
+
+    const eventData = await trashEvent.create({
+      bin_id: "smart_bin_validation",
+      timestamp: new Date().toISOString(),
+      detection: { class_name: "plastic", confidence: 0.62 },
+      image_path: "dataset/pending/mock_empty_plate.jpg",
+    });
+
+    const response = await fetch(
+      `http://localhost:3000/api/v1/trash-events/${eventData.id}`,
+      {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          cookie: `session_id=${session.token}`,
+        },
+        body: JSON.stringify({
+          correctClass: "invalid_image",
+          discardReason: "empty_plate",
+        }),
+      },
+    );
+
+    expect(response.status).toBe(200);
+
+    const dbResult = await database.query({
+      text: "SELECT review_status, dataset_status, discard_reason, image_path FROM trash_detections WHERE id = $1",
+      values: [eventData.id],
+    });
+
+    const updatedEvent = dbResult.rows[0];
+    expect(updatedEvent.review_status).toBe("invalid");
+    expect(updatedEvent.dataset_status).toBe("excluded");
+    expect(updatedEvent.discard_reason).toBe("empty_plate");
+    expect(updatedEvent.image_path).toBe(
+      `rejected/empty_plate/${eventData.id}.jpg`,
+    );
+  });
 });

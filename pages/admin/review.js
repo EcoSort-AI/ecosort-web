@@ -7,7 +7,7 @@ import session from "models/session.js";
 import user from "models/user.js";
 import authorization from "models/authorization.js";
 
-import { translateMaterial } from "@/lib/dictionary";
+import { translateMaterial, translateDiscardReason } from "@/lib/dictionary";
 import { toast } from "sonner";
 
 import { AppSidebar } from "@/components/ui/app-sidebar";
@@ -22,7 +22,7 @@ import {
   BreadcrumbList,
   BreadcrumbPage,
 } from "@/components/ui/breadcrumb";
-import { LogOut, Loader2 } from "lucide-react";
+import { LogOut, Loader2, Trash2, X } from "lucide-react";
 
 import {
   Combobox,
@@ -40,6 +40,7 @@ export default function ReviewPage() {
 
   const [page, setPage] = useState(1);
   const [validatingId, setValidatingId] = useState(null);
+  const [discardingId, setDiscardingId] = useState(null);
   const [selectedClasses, setSelectedClasses] = useState({});
 
   const R2_PUBLIC_URL = process.env.NEXT_PUBLIC_R2_PUBLIC_URL;
@@ -52,6 +53,12 @@ export default function ReviewPage() {
     "paper",
     "cardboard",
     "biological",
+  ];
+
+  const discardReasons = [
+    { value: "empty_plate", label: "Fundo / Prato vazio" },
+    { value: "non_waste", label: "Objeto inadequado" },
+    { value: "other", label: "Outro motivo" },
   ];
 
   const queryParams = new URLSearchParams({
@@ -110,6 +117,7 @@ export default function ReviewPage() {
 
       if (res.ok) {
         mutate();
+        setDiscardingId(null);
 
         setSelectedClasses((prev) => {
           const newState = { ...prev };
@@ -122,6 +130,7 @@ export default function ReviewPage() {
         );
       } else if (res.status === 409) {
         mutate();
+        setDiscardingId(null);
         toast.info(
           "Outro usuário acabou de revisar esta imagem! Ela foi removida da sua fila.",
         );
@@ -132,6 +141,48 @@ export default function ReviewPage() {
     } catch (error) {
       console.error("Erro ao validar:", error);
       toast.error("Erro de conexão ao tentar validar a imagem.");
+    } finally {
+      setValidatingId(null);
+    }
+  }
+
+  async function handleDiscard(event, reason) {
+    setValidatingId(event.id);
+
+    try {
+      const res = await fetch(`/api/v1/trash-events/${event.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          correctClass: "invalid_image",
+          discardReason: reason,
+        }),
+      });
+
+      if (res.ok) {
+        mutate();
+        setDiscardingId(null);
+
+        setSelectedClasses((prev) => {
+          const newState = { ...prev };
+          delete newState[event.id];
+          return newState;
+        });
+
+        toast.success(`Imagem descartada (${translateDiscardReason(reason)}).`);
+      } else if (res.status === 409) {
+        mutate();
+        setDiscardingId(null);
+        toast.info(
+          "Outro usuário acabou de revisar esta imagem! Ela foi removida da sua fila.",
+        );
+      } else {
+        const errorData = await res.json();
+        toast.error(`Erro: ${errorData.message}`);
+      }
+    } catch (error) {
+      console.error("Erro ao descartar:", error);
+      toast.error("Erro de conexão ao tentar descartar a imagem.");
     } finally {
       setValidatingId(null);
     }
@@ -299,6 +350,49 @@ export default function ReviewPage() {
                             <>Confirmar</>
                           )}
                         </button>
+
+                        {discardingId === event.id ? (
+                          <div className="p-3 bg-[#242424] border border-red-500/40 rounded-md flex flex-col gap-2">
+                            <div className="flex items-center justify-between">
+                              <span className="text-xs font-semibold text-red-400 uppercase tracking-wider">
+                                Motivo do descarte
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setDiscardingId(null)}
+                                disabled={isCurrentlyValidating}
+                                className="text-gray-400 hover:text-white transition-colors cursor-pointer"
+                                aria-label="Cancelar descarte"
+                              >
+                                <X size={14} />
+                              </button>
+                            </div>
+
+                            {discardReasons.map((reason) => (
+                              <button
+                                key={reason.value}
+                                type="button"
+                                onClick={() =>
+                                  handleDiscard(event, reason.value)
+                                }
+                                disabled={isCurrentlyValidating}
+                                className="w-full py-1.5 px-3 text-xs font-medium text-left text-red-300 bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 rounded-md transition-colors disabled:opacity-50 cursor-pointer"
+                              >
+                                {reason.label}
+                              </button>
+                            ))}
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setDiscardingId(event.id)}
+                            disabled={isCurrentlyValidating}
+                            className="w-full py-2 px-4 bg-[#242424] hover:bg-red-500/10 text-gray-300 hover:text-red-400 border border-[#374151] hover:border-red-500/40 disabled:opacity-50 disabled:cursor-not-allowed text-sm font-medium rounded-md transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                            Descartar imagem
+                          </button>
+                        )}
                       </div>
                     </div>
                   );

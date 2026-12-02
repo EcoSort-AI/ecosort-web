@@ -36,7 +36,49 @@ export default async function handler(req, res) {
 
     queryText += ` GROUP BY item_class, ai_prediction;`;
 
-    const result = await database.query({ text: queryText, values });
+    let discardedQueryText = `
+      SELECT 
+        COALESCE(discard_reason, 'unspecified') as reason,
+        COUNT(*)::int as count
+      FROM trash_detections
+      WHERE review_status = 'invalid'
+        AND reviewed_at IS NOT NULL
+    `;
+    const discardedValues = [];
+
+    if (version && version !== "all") {
+      discardedQueryText += ` AND model_version = $1`;
+      discardedValues.push(version);
+    }
+
+    discardedQueryText += ` GROUP BY COALESCE(discard_reason, 'unspecified');`;
+
+    const [result, discardedResult] = await Promise.all([
+      database.query({ text: queryText, values }),
+      database.query({ text: discardedQueryText, values: discardedValues }),
+    ]);
+
+    const discardedByReason = {
+      empty_plate: 0,
+      non_waste: 0,
+      other: 0,
+      unspecified: 0,
+    };
+    let totalDiscarded = 0;
+
+    discardedResult.rows.forEach((row) => {
+      const count = parseInt(row.count, 10);
+      totalDiscarded += count;
+      if (row.reason in discardedByReason) {
+        discardedByReason[row.reason] = count;
+      }
+    });
+
+    const discardedStats = {
+      total: totalDiscarded,
+      byReason: discardedByReason,
+    };
+
     const rows = result.rows;
 
     if (rows.length === 0) {
@@ -48,6 +90,7 @@ export default async function handler(req, res) {
         totalIncorrect: 0,
         metricsByClass: [],
         confusionMatrix: [],
+        discardedStats,
       });
     }
 
@@ -131,6 +174,7 @@ export default async function handler(req, res) {
       totalIncorrect,
       metricsByClass,
       confusionMatrix,
+      discardedStats,
     });
   } catch (error) {
     console.error("Erro ao gerar analytics:", error);
